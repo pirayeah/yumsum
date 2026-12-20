@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import type { Category, Recipe } from "@/lib/types";
+import type { Category, Ingredient, Recipe } from "@/lib/types";
+import { recipeMatchesSearch } from "@/lib/pantry";
 import { num } from "@/lib/units";
 import { LangToggle, useLang } from "./LangProvider";
 
@@ -11,7 +12,9 @@ export type GridItem = {
   thumb: string | null;
   isVideo: boolean;
   pinTitle: string;
-  recipe: Pick<Recipe, "title_en" | "title_fa" | "category"> | null;
+  recipe: (Pick<Recipe, "title_en" | "title_fa" | "category"> & {
+    ingredients: Pick<Ingredient, "name_en" | "name_fa">[];
+  }) | null;
 };
 
 const FILTERS: ("all" | Category)[] = ["all", "food", "drink", "dessert"];
@@ -24,11 +27,14 @@ export function FoodGrid({ items, repo }: { items: GridItem[]; repo: string | nu
   const title = (i: GridItem) => (i.recipe ? (lang === "fa" ? i.recipe.title_fa : i.recipe.title_en) : i.pinTitle);
 
   const shown = useMemo(() => {
-    const q = query.trim().toLowerCase();
     return items.filter(
       (i) =>
         (filter === "all" || i.recipe?.category === filter) &&
-        (!q || [i.pinTitle, i.recipe?.title_en, i.recipe?.title_fa].some((s) => s?.toLowerCase().includes(q))),
+        recipeMatchesSearch(
+          [i.pinTitle, i.recipe?.title_en ?? "", i.recipe?.title_fa ?? ""],
+          i.recipe?.ingredients ?? [],
+          query,
+        ),
     );
   }, [items, filter, query]);
 

@@ -2,7 +2,7 @@
 // yet into data/recipes.json. Runs in the GitHub Action every few hours; locally: `npm run sync`.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { Pin, Recipe } from "../lib/types.ts";
-import { currentModel, NoModelError, RateLimitError } from "./ai.ts";
+import { currentModel, NoModelError, ProviderUnavailableError, RateLimitError } from "./ai.ts";
 import { boardPins, pinsFromLinks } from "./pinterest.ts";
 import { extractRecipe } from "./recipe.ts";
 
@@ -67,6 +67,10 @@ for (const pin of todo.slice(0, MAX_PER_RUN)) {
     }
     if (err instanceof NoModelError) {
       console.log(`${err.message} Set AI_MODEL to a model your key can use.`);
+      break;
+    }
+    if (err instanceof ProviderUnavailableError) {
+      console.log(`${err.message}. Remaining recipes will be retried next run.`);
       break;
     }
     console.log(`✗ ${pin.id}: ${err instanceof Error ? err.message : err}`);

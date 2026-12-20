@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { parseList, rank } from "@/lib/pantry";
+import { parseList, rank, splitIngredients } from "@/lib/pantry";
 import type { Idea, Recipe } from "@/lib/types";
 import { num } from "@/lib/units";
 import { LangToggle, useLang } from "./LangProvider";
@@ -37,7 +37,7 @@ export function PantryView({
   }
 
   const have = useMemo(() => parseList(text), [text]);
-  const matches = useMemo(() => rank(recipes, have).slice(0, 24), [recipes, have]);
+  const matches = useMemo(() => rank(recipes, have), [recipes, have]);
   const name = (r: Recipe) => (lang === "fa" ? r.title_fa : r.title_en);
 
   // The GitHub Action picks up issues titled "Suggest: …" opened by the repo owner.
@@ -45,8 +45,8 @@ export function PantryView({
     repo &&
     `https://github.com/${repo}/issues/new?` +
       new URLSearchParams({
-        title: `Suggest: ${text.split(/[,،\n]+/).map((s) => s.trim()).filter(Boolean).join(", ")}`,
-        body: `Language: ${lang}\n\nPress "Submit new issue". The recipe appears on the site in a few minutes.`,
+        title: `Suggest: ${splitIngredients(text).join(", ")}`,
+        body: `Ingredients: ${splitIngredients(text).join(", ")}\nLanguage: ${lang}`,
       });
 
   return (
@@ -71,6 +71,22 @@ export function PantryView({
         rows={3}
       />
 
+      {issueUrl && (
+        <div className="panel ask">
+          <a
+            className={`btn ${have.length === 0 ? "disabled" : ""}`}
+            href={have.length ? issueUrl : undefined}
+            aria-disabled={have.length === 0}
+            target="_blank"
+            rel="noreferrer"
+          >
+            ✨ {t.askAi}
+          </a>
+          <small className="muted">{t.askAiHint}</small>
+          <small><a href={`https://github.com/${repo}/issues`} target="_blank" rel="noreferrer">{t.askAiStatus}</a></small>
+        </div>
+      )}
+
       <h2 className="section">{t.fromBoard}</h2>
       {have.length === 0 ? (
         <p className="muted">{t.nothingYet}</p>
@@ -88,6 +104,9 @@ export function PantryView({
                     <span style={{ width: `${(m.have / m.total) * 100}%` }} />
                   </div>
                   <small>{t.youHave(num(m.have, lang), num(m.total, lang))}</small>
+                  <small>
+                    {t.matched} {m.matched.map((i) => (lang === "fa" ? i.name_fa : i.name_en)).join(lang === "fa" ? "، " : ", ")}
+                  </small>
                   {m.missing.length > 0 && (
                     <small className="miss">
                       {t.missing} {m.missing.map((i) => (lang === "fa" ? i.name_fa : i.name_en)).join(lang === "fa" ? "، " : ", ")}
@@ -98,20 +117,6 @@ export function PantryView({
             </li>
           ))}
         </ul>
-      )}
-
-      {issueUrl && (
-        <div className="panel ask">
-          <a
-            className={`btn ${have.length === 0 ? "disabled" : ""}`}
-            href={have.length ? issueUrl : undefined}
-            target="_blank"
-            rel="noreferrer"
-          >
-            ✨ {t.askAi}
-          </a>
-          <small className="muted">{t.askAiHint}</small>
-        </div>
       )}
 
       {ideas.length > 0 && (

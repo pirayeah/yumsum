@@ -1,17 +1,13 @@
 // Any OpenAI-compatible chat API: NVIDIA's free tier by default, or Moonshot, OpenRouter, Hugging Face…
 const BASE_URL = (process.env.AI_BASE_URL || "https://integrate.api.nvidia.com/v1").replace(/\/$/, "");
 
-// Tried in order. NVIDIA lists some models that aren't enabled for every account (404), so a model
-// that 404s is dropped and the next one is used for the rest of the run. Override with a
-// comma-separated AI_MODEL.
+// Tried in order. Unavailable (404) and retired (410) models are dropped for the rest of the run.
+// Override with a comma-separated AI_MODEL.
 const models = (
   process.env.AI_MODEL ||
   [
-    "moonshotai/kimi-k2.6",
-    "google/gemma-4-31b-it",
-    "mistralai/mistral-large-4-1t-a52b",
     "nvidia/nemotron-3.5-super-vl-120b-a12b",
-    "deepseek-ai/deepseek-v4.1-flash",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
   ].join(",")
 )
   .split(",")
@@ -19,6 +15,7 @@ const models = (
   .filter(Boolean);
 
 export class RateLimitError extends Error {}
+export class ProviderUnavailableError extends Error {}
 /** No model on the list is usable with this key; retrying this run is pointless. */
 export class NoModelError extends Error {}
 
@@ -76,8 +73,12 @@ export async function askJson(system: string, parts: Part[], schema: object): Pr
       i--;
       continue;
     }
-    if (res.status === 404) {
+    if (res.status === 502 || res.status === 503) {
+      throw new ProviderUnavailableError(`AI provider temporarily unavailable (${res.status}): ${(await res.text()).slice(0, 300)}`);
+    }
+    if (res.status === 404 || res.status === 410) {
       console.log(`  (model ${models.shift()} isn't available for this key; trying the next one)`);
+      busyRetries = 2;
       i = -1; // start this model's attempts from the top
       continue;
     }

@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "quality": "tsc --noEmit && node --test tests/pantry.test.ts tests/ai.test.ts",
     "sync": "node --env-file-if-exists=.env.local scripts/sync.ts",
     "idea": "node --env-file-if-exists=.env.local scripts/idea.ts"
   },
