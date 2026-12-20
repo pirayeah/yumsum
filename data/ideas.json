@@ -1,0 +1,94 @@
+[
+ {
+  "id": "1",
+  "ingredients": "تخم مرغ, گوجه, پیاز",
+  "created": "2026-12-20T12:34:48.956Z",
+  "recipe": {
+   "title_en": "Nargesi (Eggs in Tomato & Onion)",
+   "title_fa": "نرگسی",
+   "category": "food",
+   "servings": 2,
+   "time_minutes": 25,
+   "ingredients": [
+    {
+     "name_en": "eggs",
+     "name_fa": "تخم مرغ",
+     "amount": 3,
+     "unit": "piece",
+     "note_en": "",
+     "note_fa": "",
+     "kcal": 210,
+     "protein_g": 18,
+     "carbs_g": 1,
+     "fat_g": 15
+    },
+    {
+     "name_en": "tomatoes",
+     "name_fa": "گوجه",
+     "amount": 300,
+     "unit": "g",
+     "note_en": "chopped",
+     "note_fa": "خردشده",
+     "kcal": 54,
+     "protein_g": 2,
+     "carbs_g": 11,
+     "fat_g": 0
+    },
+    {
+     "name_en": "onion",
+     "name_fa": "پیاز",
+     "amount": 150,
+     "unit": "g",
+     "note_en": "sliced",
+     "note_fa": "حلقه‌شده",
+     "kcal": 60,
+     "protein_g": 1,
+     "carbs_g": 14,
+     "fat_g": 0
+    },
+    {
+     "name_en": "turmeric",
+     "name_fa": "زردچوبه",
+     "amount": 1,
+     "unit": "to_taste",
+     "note_en": "",
+     "note_fa": "",
+     "kcal": 0,
+     "protein_g": 0,
+     "carbs_g": 0,
+     "fat_g": 0
+    },
+    {
+     "name_en": "salt and pepper",
+     "name_fa": "نمک و فلفل سیاه",
+     "amount": 0,
+     "unit": "to_taste",
+     "note_en": "",
+     "note_fa": "",
+     "kcal": 0,
+     "protein_g": 0,
+     "carbs_g": 0,
+     "fat_g": 0
+    }
+   ],
+   "steps_en": [
+    "Slice the onion and fry in a little oil over medium heat until golden.",
+    "Add turmeric and stir for a minute.",
+    "Add the chopped tomatoes, season with salt and pepper, and cook until soft and saucy, about 10 minutes.",
+    "Make small wells in the sauce and crack an egg into each.",
+    "Cover the pan and cook on low heat until the eggs are set, 5-8 minutes.",
+    "Serve with bread and pickles."
+   ],
+   "steps_fa": [
+    "پیاز را حلقه کنید و در کمی روغن با حرارت متوسط تفت دهید تا طلایی شود.",
+    "زردچوبه اضافه کنید و یک دقیقه هم بزنید.",
+    "گوجه‌های خردشده را اضافه کنید، نمک و فلفل بزنید و حدود ۱۰ دقیقه بپزید تا کاملاً نرم و سس‌مانند شود.",
+    "در ماست گوجه‌ها چند جای کوچک باز کنید و در هر کدام یک تخم مرغ بیندازید.",
+    "در ظرف را بگذارید و با حرایت ملایم ۵ تا ۸ دقیقه بپزید تا تخم مرغ‌ها سفت شوند.",
+    "با نان و ترشی سرو کنید."
+   ],
+   "estimated": false,
+   "source_url": null
+  }
+ }
+]
