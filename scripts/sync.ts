@@ -2,9 +2,9 @@
 // yet into data/recipes.json. Runs in the GitHub Action every few hours; locally: `npm run sync`.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { Pin, Recipe } from "../lib/types.ts";
-import { currentModel, NoModelError, ProviderUnavailableError, RateLimitError } from "./ai.ts";
+import { currentModel, ideaModels, NoModelError, ProviderUnavailableError, RateLimitError } from "./ai.ts";
 import { boardPins, pinsFromLinks } from "./pinterest.ts";
-import { extractRecipe } from "./recipe.ts";
+import { extractRecipe, prepareRecipe } from "./recipe.ts";
 
 const PINS = "data/pins.json";
 const RECIPES = "data/recipes.json";
@@ -48,29 +48,49 @@ if (!process.env.AI_API_KEY) {
 }
 
 let made = 0;
-for (const pin of todo.slice(0, MAX_PER_RUN)) {
+// Prioritize usable written sources, even when every vision endpoint is busy.
+const prepared = await Promise.all(todo.slice(0, MAX_PER_RUN).map(prepareRecipe));
+prepared.sort((a, b) => Number(b.textOnly) - Number(a.textOnly));
+const textCandidates = ideaModels();
+const separateTextModel = textCandidates[0] !== currentModel();
+const blocked = new Set<boolean>();
+for (const source of prepared) {
+  const { pin, textOnly } = source;
+  if (blocked.has(textOnly)) continue;
   if (Date.now() > STOP_AT) {
     console.log("Time's up for this run; the rest will be done next run.");
     break;
   }
   const started = Date.now();
   try {
-    recipes[pin.id] = await extractRecipe(pin);
+    recipes[pin.id] = await extractRecipe(source, textOnly ? textCandidates : undefined);
     write(RECIPES, recipes); // save as we go, so a crash keeps earlier work
     made++;
     const secs = Math.round((Date.now() - started) / 1000);
-    console.log(`✓ ${pin.id} ${recipes[pin.id].title_en}  [${currentModel()}, ${secs}s]`);
+    console.log(`✓ ${pin.id} ${recipes[pin.id].title_en}  [${textOnly ? textCandidates[0] : currentModel()}, ${secs}s]`);
   } catch (err) {
     if (err instanceof RateLimitError) {
-      console.log(`${err.message}; the rest will be done next run.`);
+      console.log(`${err.message}; affected recipes will be retried next run.`);
+      if (separateTextModel && err.upstream) {
+        blocked.add(textOnly);
+        continue;
+      }
       break;
     }
     if (err instanceof NoModelError) {
       console.log(`${err.message} Set AI_MODEL to a model your key can use.`);
+      if (separateTextModel) {
+        blocked.add(textOnly);
+        continue;
+      }
       break;
     }
     if (err instanceof ProviderUnavailableError) {
-      console.log(`${err.message}. Remaining recipes will be retried next run.`);
+      console.log(`${err.message}. Affected recipes will be retried next run.`);
+      if (separateTextModel) {
+        blocked.add(textOnly);
+        continue;
+      }
       break;
     }
     console.log(`✗ ${pin.id}: ${err instanceof Error ? err.message : err}`);

@@ -15,7 +15,13 @@ const models = (
   .map((m) => m.trim())
   .filter(Boolean);
 
-export class RateLimitError extends Error {}
+export class RateLimitError extends Error {
+  readonly upstream: boolean;
+  constructor(message: string, upstream = false) {
+    super(message);
+    this.upstream = upstream;
+  }
+}
 export class ProviderUnavailableError extends Error {}
 /** No model on the list is usable with this key; retrying this run is pointless. */
 export class NoModelError extends Error {}
@@ -105,7 +111,7 @@ export async function askJson(system: string, parts: Part[], schema: object, can
         i = -1;
         continue;
       }
-      throw new RateLimitError(limit.message);
+      throw new RateLimitError(limit.message, limit.upstream);
     }
     // A provider having a moment (e.g. "content safety screening is temporarily unavailable").
     if ((res.status === 502 || res.status === 503) && busyRetries-- > 0) {

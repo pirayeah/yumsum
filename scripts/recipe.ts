@@ -43,6 +43,7 @@ const PIN_TASK = `You turn a saved Pinterest pin of a food, drink or sweet into 
 
 Source:
 - If a written recipe from the pin's website is given, follow it faithfully: same ingredients, amounts and method. Set estimated=false.
+- If only the pin description contains measured ingredients, preserve those amounts exactly and mark inferred steps or quantities as estimated=true.
 - If there is no written recipe (common for video pins), work out the most likely recipe for exactly what the image, title and description show, with realistic amounts. Set estimated=true.`;
 
 /** Formatting rules shared by pin recipes and pantry ideas. */
@@ -70,6 +71,7 @@ JSON shape:
 const SYSTEM = `${PIN_TASK}\n\n${RULES}`;
 
 type Page = { recipe: unknown | null; text: string };
+export type RecipeSource = { pin: Pin; page: Page | null; textOnly: boolean };
 
 function findRecipe(node: unknown): Record<string, unknown> | null {
   if (!node || typeof node !== "object") return null;
@@ -183,12 +185,28 @@ export function normalize(
   };
 }
 
-export async function extractRecipe(pin: Pin): Promise<Recipe> {
-  const [page, image] = await Promise.all([pin.link ? readPage(pin.link) : null, imageDataUrl(pin.image)]);
+/** A written recipe or a pin with several explicit quantities can be processed without vision. */
+export async function prepareRecipe(pin: Pin): Promise<RecipeSource> {
+  const page = pin.link ? await readPage(pin.link) : null;
+  const recipe = page?.recipe as { recipeIngredient?: unknown; recipeInstructions?: unknown } | null | undefined;
+  const written = Array.isArray(recipe?.recipeIngredient) && recipe.recipeIngredient.length > 1 &&
+    (Array.isArray(recipe.recipeInstructions) ? recipe.recipeInstructions.length > 0 :
+      typeof recipe?.recipeInstructions === "string" && recipe.recipeInstructions.trim().length > 0);
+  const measuredIngredients = pin.description.match(/[\d۰-۹٠-٩]+(?:[.,/][\d۰-۹٠-٩]+)?\s*(?:kg|g|grams?|ml|l|tbsp|tsp|tablespoons?|teaspoons?|cups?|oz|lb|cloves?|کیلوگرم|گرم|میلی\s*لیتر|قاشق|پیمانه)(?=[^\p{L}]|$)/giu);
+  return { pin, page, textOnly: written || (measuredIngredients?.length ?? 0) >= 3 };
+}
+
+export async function extractRecipe(source: RecipeSource, candidates?: string[]): Promise<Recipe> {
+  const { pin, page, textOnly } = source;
+  const image = textOnly ? null : await imageDataUrl(pin.image);
+  if (!image && !textOnly && !pin.title.trim() && !pin.description.trim() && !page?.recipe && !page?.text) {
+    throw new Error("No usable image or recipe text is available for this pin.");
+  }
   const data = await askJson(
     SYSTEM,
     [...(image ? [{ type: "image_url" as const, image_url: { url: image } }] : []), { type: "text", text: prompt(pin, page) }],
     SCHEMA,
+    candidates,
   );
   return normalize(data as Record<string, unknown>, pin, !!page?.recipe);
 }
