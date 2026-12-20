@@ -2,7 +2,7 @@
 // titled "Suggest: eggs, tomatoes, …". Locally: IDEA_TEXT="eggs, tomatoes" npm run idea
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import type { Idea } from "../lib/types.ts";
-import { askJson } from "./ai.ts";
+import { askJson, ideaModels } from "./ai.ts";
 import { normalize, RULES, SCHEMA } from "./recipe.ts";
 
 const IDEAS = "data/ideas.json";
@@ -23,7 +23,7 @@ const SYSTEM = `You suggest one home-cooking recipe for a cook in Iran, built ma
 
 ${RULES}`;
 
-const data = await askJson(SYSTEM, [{ type: "text", text: `Ingredients at home: ${text}` }], SCHEMA);
+const data = await askJson(SYSTEM, [{ type: "text", text: `Ingredients at home: ${text}` }], SCHEMA, ideaModels());
 const recipe = normalize(data as Record<string, unknown>, { title: "", link: null }, true);
 
 const ideas: Idea[] = existsSync(IDEAS) ? JSON.parse(readFileSync(IDEAS, "utf8")) : [];

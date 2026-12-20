@@ -62,7 +62,7 @@ for (const pin of todo.slice(0, MAX_PER_RUN)) {
     console.log(`✓ ${pin.id} ${recipes[pin.id].title_en}  [${currentModel()}, ${secs}s]`);
   } catch (err) {
     if (err instanceof RateLimitError) {
-      console.log("AI rate limit reached; the rest will be done next run.");
+      console.log(`${err.message}; the rest will be done next run.`);
       break;
     }
     if (err instanceof NoModelError) {
