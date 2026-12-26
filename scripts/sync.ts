@@ -2,9 +2,9 @@
 // yet into data/recipes.json. Runs in the GitHub Action every few hours; locally: `npm run sync`.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { Pin, Recipe } from "../lib/types.ts";
-import { currentModel, ideaModels, NoModelError, ProviderUnavailableError, RateLimitError } from "./ai.ts";
+import { pinModels, NoModelError, ProviderUnavailableError, RateLimitError } from "./ai.ts";
 import { boardPins, pinsFromLinks } from "./pinterest.ts";
-import { extractRecipe, prepareRecipe } from "./recipe.ts";
+import { extractRecipe, hasDishText, prepareRecipe, type RecipeSource } from "./recipe.ts";
 
 const PINS = "data/pins.json";
 const RECIPES = "data/recipes.json";
@@ -27,7 +27,11 @@ mkdirSync("data", { recursive: true });
 
 // 1. Pins: newest from the board first, then everything seen before, then older pins listed by hand.
 const saved = read<Pin[]>(PINS, []);
-const latest = await boardPins(username, board);
+const latest = await boardPins(username, board).catch((err) => {
+  if (!saved.length) throw err;
+  console.log("Board unavailable; processing saved pins until the next sync.", err.message);
+  return [];
+});
 const known = new Set([...latest, ...saved].map((p) => p.id));
 const extraLinks = existsSync(EXTRA)
   ? readFileSync(EXTRA, "utf8").split("\n").map((l) => l.trim()).filter((l) => l && !l.startsWith("#"))
@@ -48,52 +52,51 @@ if (!process.env.AI_API_KEY) {
 }
 
 let made = 0;
-// Prioritize usable written sources, even when every vision endpoint is busy.
-const prepared = await Promise.all(todo.slice(0, MAX_PER_RUN).map(prepareRecipe));
+// Rotate large backlogs so a batch of unreadable pins cannot starve older ones.
+const run = Number(process.env.GITHUB_RUN_NUMBER) || 1;
+const offset = todo.length > MAX_PER_RUN ? ((run - 1) * MAX_PER_RUN) % todo.length : 0;
+const batch = [...todo.slice(offset), ...todo.slice(0, offset)].slice(0, MAX_PER_RUN);
+const prepared = await Promise.all(batch.map(prepareRecipe));
 prepared.sort((a, b) => Number(b.textOnly) - Number(a.textOnly));
-const textCandidates = ideaModels();
-const separateTextModel = textCandidates[0] !== currentModel();
-const blocked = new Set<boolean>();
-for (const source of prepared) {
-  const { pin, textOnly } = source;
-  if (blocked.has(textOnly)) continue;
-  if (Date.now() > STOP_AT) {
-    console.log("Time's up for this run; the rest will be done next run.");
-    break;
-  }
+const textModels = pinModels(true);
+const visionModels = pinModels(false);
+const blocked = new Set<string[]>();
+
+async function processSource(source: RecipeSource, candidates: string[]) {
+  if (blocked.has(candidates)) return;
+  const { pin } = source;
   const started = Date.now();
   try {
-    recipes[pin.id] = await extractRecipe(source, textOnly ? textCandidates : undefined);
-    write(RECIPES, recipes); // save as we go, so a crash keeps earlier work
+    const recipe = await extractRecipe(source, candidates);
+    recipes[pin.id] = recipe;
+    write(RECIPES, recipes);
     made++;
     const secs = Math.round((Date.now() - started) / 1000);
-    console.log(`✓ ${pin.id} ${recipes[pin.id].title_en}  [${textOnly ? textCandidates[0] : currentModel()}, ${secs}s]`);
+    console.log(`Pin ${pin.id} ${recipe.title_en}  [${candidates[0]}, ${secs}s]`);
   } catch (err) {
-    if (err instanceof RateLimitError) {
-      console.log(`${err.message}; affected recipes will be retried next run.`);
-      if (separateTextModel && err.upstream) {
-        blocked.add(textOnly);
-        continue;
-      }
-      break;
+    // Account quota covers both queues. Provider limits only block this route.
+    if (err instanceof RateLimitError && !err.upstream) throw err;
+    if (err instanceof RateLimitError || err instanceof NoModelError || err instanceof ProviderUnavailableError) {
+      blocked.add(candidates);
     }
-    if (err instanceof NoModelError) {
-      console.log(`${err.message} Set AI_MODEL to a model your key can use.`);
-      if (separateTextModel) {
-        blocked.add(textOnly);
-        continue;
-      }
-      break;
+    console.log(`Pin ${pin.id}: ${err instanceof Error ? err.message : err}`);
+  }
+}
+
+for (const source of prepared) {
+  if (Date.now() > STOP_AT) break;
+  const { pin, textOnly } = source;
+  try {
+    await processSource(source, textOnly ? textModels : visionModels);
+    // A named dish can still get an explicitly estimated recipe during a vision outage.
+    // Empty video covers and generic captions stay pending for a later vision attempt.
+    if (!textOnly && !recipes[pin.id] && Date.now() < STOP_AT && hasDishText(source)) {
+      await processSource({ ...source, textOnly: true }, textModels);
     }
-    if (err instanceof ProviderUnavailableError) {
-      console.log(`${err.message}. Affected recipes will be retried next run.`);
-      if (separateTextModel) {
-        blocked.add(textOnly);
-        continue;
-      }
-      break;
-    }
-    console.log(`✗ ${pin.id}: ${err instanceof Error ? err.message : err}`);
+  } catch (err) {
+    if (!(err instanceof RateLimitError)) throw err;
+    console.log(`${err.message}; stopping until the next run.`);
+    break;
   }
 }
 console.log(`Recipes: ${made} new, ${todo.length - made} still waiting.`);

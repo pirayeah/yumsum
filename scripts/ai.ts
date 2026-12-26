@@ -30,9 +30,19 @@ export function currentModel() {
   return models[0];
 }
 
+const freeRouter = OPENROUTER && models.every((model) => model.endsWith(":free") || model === "openrouter/free");
+
+// The configured Gemma models share a provider. Keep a second vision provider and
+// the image-aware free router available without changing paid or custom endpoints.
+export function pinModels(textOnly: boolean): string[] {
+  if (!freeRouter) return [...models];
+  const primary = textOnly ? ideaModels() : [...models, "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"];
+  return [...new Set([...primary, "openrouter/free"])];
+}
+
 /** Pantry ideas need only text, so free OpenRouter accounts can use an independent text model. */
 export function ideaModels(): string[] {
-  if (OPENROUTER && models.every((model) => model.endsWith(":free") || model === "openrouter/free")) {
+  if (freeRouter) {
     return [...new Set(["z-ai/glm-5.3:free", ...models])];
   }
   return [...models];
@@ -66,25 +76,28 @@ async function rateLimit(res: Response): Promise<{ upstream: boolean; message: s
   return { upstream, message: `AI rate limit reached (${label}${providerLabel}${retryLabel})` };
 }
 
-/**
- * Asks for a JSON object matching `schema`. Not every provider supports images or JSON schemas,
- * so on a 400 it retries with less: first without the schema, then without the image.
- */
+// Relax unsupported output formats, but never drop the pin's visual evidence.
 export async function askJson(system: string, parts: Part[], schema: object, candidates = models): Promise<unknown> {
-  const hasImage = parts.some((p) => p.type === "image_url");
-  const attempts = [
-    { image: true, schema: true },
-    { image: true, schema: false },
-    ...(hasImage ? [{ image: false, schema: false }] : []),
-  ];
-
-  let lastError = "";
-  let busyRetries = 2;
-  for (let i = 0; i < attempts.length; i++) {
-    const a = attempts[i];
-    if (candidates.length === 0) throw new NoModelError("None of the AI models are available for this key.");
+  while (candidates.length) {
     const model = candidates[0];
-    const format = OPENROUTER && model.startsWith("google/gemma-4-")
+    try {
+      return await requestJson(model, system, parts, schema);
+    } catch (err) {
+      const canSwitch = err instanceof NoModelError || err instanceof ProviderUnavailableError ||
+        (err instanceof RateLimitError && err.upstream);
+      if (!canSwitch || candidates.length === 1) throw err;
+      console.log(`  (${model}: ${err.message}; trying the next model)`);
+      candidates.shift();
+    }
+  }
+  throw new NoModelError("No models available for this key.");
+}
+
+async function requestJson(model: string, system: string, parts: Part[], schema: object): Promise<unknown> {
+  let useSchema = true;
+  let busyRetries = 2;
+  while (true) {
+    const format = OPENROUTER && (model.startsWith("google/gemma-4-") || model === "openrouter/free")
       ? { type: "json_object" }
       : { type: "json_schema", json_schema: { name: "recipe", schema } };
     const res = await fetch(`${BASE_URL}/chat/completions`, {
@@ -96,55 +109,41 @@ export async function askJson(system: string, parts: Part[], schema: object, can
         max_tokens: 16000,
         messages: [
           { role: "system", content: system },
-          { role: "user", content: a.image ? parts : parts.filter((p) => p.type === "text") },
+          { role: "user", content: parts },
         ],
-        ...(a.schema && { response_format: format }),
+        ...(useSchema && { response_format: format }),
         ...(OPENROUTER && model === "z-ai/glm-5.3:free" && { reasoning: { effort: "low" } }),
       }),
+    }).catch((err) => {
+      if (err instanceof TypeError || err?.name === "TimeoutError") {
+        throw new ProviderUnavailableError("AI request failed or timed out.");
+      }
+      throw err;
     });
     if (res.status === 429) {
       const limit = await rateLimit(res);
-      if (limit.upstream && candidates.length > 1) {
-        console.log(`  (${model}: ${limit.message}; trying the next model)`);
-        candidates.shift();
-        busyRetries = 2;
-        i = -1;
-        continue;
-      }
       throw new RateLimitError(limit.message, limit.upstream);
     }
-    // A provider having a moment (e.g. "content safety screening is temporarily unavailable").
-    if ((res.status === 502 || res.status === 503) && busyRetries-- > 0) {
-      await new Promise((r) => setTimeout(r, 15_000));
-      i--;
-      continue;
-    }
-    if (res.status === 502 || res.status === 503) {
-      if (OPENROUTER && candidates.length > 1) {
-        console.log(`  (${model}: provider unavailable; trying the next model)`);
-        candidates.shift();
-        busyRetries = 2;
-        i = -1;
+    if ([500, 502, 503, 504].includes(res.status)) {
+      if (busyRetries-- > 0) {
+        await new Promise((r) => setTimeout(r, 15_000));
         continue;
       }
-      throw new ProviderUnavailableError(`AI provider temporarily unavailable (${res.status}): ${(await res.text()).slice(0, 300)}`);
+      throw new ProviderUnavailableError(`AI provider temporarily unavailable (${res.status})`);
     }
     if (res.status === 404 || res.status === 410) {
-      console.log(`  (model ${candidates.shift()} isn't available for this key; trying the next one)`);
-      busyRetries = 2;
-      i = -1; // start this model's attempts from the top
-      continue;
+      throw new NoModelError("Model unavailable for this key.");
     }
     if (res.status === 400 || res.status === 422) {
-      lastError = await res.text();
+      if (!useSchema) throw new ProviderUnavailableError("Model rejected the input format.");
+      useSchema = false;
       continue;
     }
     if (!res.ok) throw new Error(`AI error ${res.status}: ${(await res.text()).slice(0, 300)}`);
 
     const body = await res.json();
     const choice = body.choices?.[0];
-    if (choice?.finish_reason === "length") throw new Error("AI ran out of room before finishing the recipe.");
+    if (choice?.finish_reason === "length") throw new Error("AI ran out of space before finishing the recipe.");
     return parseJson(choice?.message?.content ?? "");
   }
-  throw new Error(`AI rejected the request: ${lastError.slice(0, 300)}`);
 }
